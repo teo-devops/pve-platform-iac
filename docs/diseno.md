@@ -38,6 +38,17 @@ después de que un admin revise y mergee el PR.
  cada noche ─► drift  (plan -detailed-exitcode): falla y abre un issue si Proxmox ≠ main. No corrige nada.
 ```
 
+### GitOps por merge request, no por controlador
+
+Git es la fuente de verdad y todo cambio entra por PR, pero aquí la convergencia ocurre **una vez
+por merge**: ningún controlador corrige la deriva entre un merge y el siguiente. Por eso existe el
+job `drift`, que cada noche detecta la diferencia y abre un issue, pero no la corrige. Y por la
+misma razón un renombrado en `requests/` es un *destruir y crear*, que hay que leer en el plan.
+
+En el [caso 0004 de platform-casebook](https://github.com/teo-devops/platform-casebook/blob/main/docs/cases/0004-bare-metal-vs-proxmox/README.md) se compara este modelo con un Kubernetes compartido
+reconciliado por Argo CD sobre el mismo hardware: qué conviene delegar en cada uno y qué patrones de
+error aparecen en los dos.
+
 ## Piezas
 
 | Pieza | Dónde | Qué hace |
