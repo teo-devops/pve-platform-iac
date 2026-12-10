@@ -13,6 +13,7 @@ el **resultado esperado**. Lo que se haga fuera del pipeline se apunta en el
 | Jobs en «Waiting for a runner» | [Runner caído](#runner-caído) |
 | Un secreto filtrado o algo inexplicable | [Secreto comprometido](#secreto-comprometido) |
 | Una VM ha perdido datos o ha caído un nodo | [Restaurar una VM](#restaurar-una-vm) |
+| Llega un nodo nuevo al cluster Proxmox (p. ej. sale de un Kubernetes baremetal) | [Nodo nuevo en el cluster](#nodo-nuevo-en-el-cluster) |
 
 ## Deriva detectada
 
@@ -217,6 +218,33 @@ investigas (`gh workflow disable deploy.yml -R <OWNER>/pve-platform-iac`, y lo m
 
 Crea las credenciales nuevas como en [el inventario de secretos](seguridad.md#inventario-de-secretos), vuelve a activar los
 workflows y lanza deploy y drift a mano. Apunta el incidente en el registro de break-glass.
+
+## Nodo nuevo en el cluster
+
+**Síntoma:** el cluster Proxmox crece con un servidor que viene de otro sitio, por ejemplo de un
+clúster Kubernetes baremetal que reduce nodos
+([caso 0001 de platform-casebook](https://github.com/teo-devops/platform-casebook/blob/main/docs/cases/0001-scale-in-and-cp-only-upgrade/README.md)).
+**Quién:** el admin, después de que el nodo esté dado de alta en Proxmox (platform-proxmox,
+«Incorporar un nodo que viene de otro clúster»).
+**Resultado esperado:** el nodo está en `platform.yaml` y ninguna VM existente se recrea.
+
+1. **Antes del PR**, haz el plan en local con el nodo añadido y busca recreaciones. Las VMs se
+   reparten por `vmid % número de nodos`: añadir un nodo **cambia el nodo de muchas VMs**.
+
+   El bloque `proxmox:` de `platform.yaml` sale de `make handoff ENV=<entorno>` en platform-proxmox.
+   Con él actualizado, en local (break-glass, [operador.md](operador.md#break-glass)):
+
+   ```sh
+   make plan 2>&1 | grep -E 'must be replaced|will be destroyed'
+   ```
+2. Si aparecen VMs existentes, **no apliques**. Las peticiones no fijan nodo: o migras esas VMs al
+   nodo que les toca antes del merge (`qm migrate <vmid> <nodo>`, con el plan como guía), o las sacas
+   del estado y las importas como en
+   [Restaurar una VM, caso C](#c-el-nodo-original-ya-no-existe). Repite el plan hasta que no
+   proponga recrear nada.
+3. PR con `platform.yaml`; en la revisión, el plan se mira VM a VM.
+4. Después del merge: `drift` a mano y, si el nodo trae capacidad que el catálogo no tenía, revisa
+   los tamaños de `catalog/`.
 
 ## Restaurar una VM
 
