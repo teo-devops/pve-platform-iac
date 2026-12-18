@@ -9,6 +9,7 @@ el **resultado esperado**. Lo que se haga fuera del pipeline se apunta en el
 | `drift` falla y abre un issue | [Deriva detectada](#deriva-detectada) |
 | «La clave de host … NO coincide» / «HOST IDENTIFICATION HAS CHANGED» | [Clave de host cambiada](#clave-de-host-cambiada) |
 | El job `apply` termina en rojo | [Apply fallido](#apply-fallido) |
+| `configure` en verde con aviso «Configuracion parcial» | [Configuración parcial](#configuración-parcial) |
 | `Error acquiring the state lock` | [Estado bloqueado](#estado-bloqueado) |
 | Jobs en «Waiting for a runner» | [Runner caído](#runner-caído) |
 | Un secreto filtrado o algo inexplicable | [Secreto comprometido](#secreto-comprometido) |
@@ -118,6 +119,27 @@ renombre su fichero de petición (destruir + crear), o break-glass con
 `terraform apply -replace='module.standalone_vm["<vm>"].proxmox_virtual_environment_vm.this'`
 apuntado en el registro.
 
+## Configuración parcial
+
+**Síntoma:** el job `configure` de deploy termina en verde con el aviso «Configuracion parcial», y
+el resumen lista hosts excluidos.
+**Quién:** un admin o el dueño de la VM.
+**Resultado esperado:** `make configure NAME=<peticion>` en verde para esos hosts.
+
+`scripts/iac configure` no aborta todo el despliegue porque falle una VM: los hosts que fallan en
+un playbook (inalcanzables o con una tarea en error) se excluyen de los siguientes, el resto se
+configura y la salida es 3. El job lo convierte en aviso para no ocultar el éxito del resto.
+
+1. Busca en el log del job el `PLAY RECAP` del primer playbook que falló: dice qué host y qué tarea.
+2. Causas habituales: VM sin red todavía (`UNREACHABLE`), cloud-init sin terminar (ya se espera en
+   `site.yml`, pero un cloud-init roto no termina nunca) o un repositorio apt caído.
+3. Arregla la causa y relanza solo esa petición desde tu equipo o con un deploy vacío:
+   `make configure NAME=<peticion>`. Antes, si quieres ver qué cambiaría:
+   `make check-ansible NAME=<peticion>`.
+
+Si un playbook falla **sin** hosts identificables (sintaxis, inventario), no es parcial: el job
+termina en rojo como antes.
+
 ## Estado bloqueado
 
 **Síntoma:** un plan o un apply espera 5 minutos y falla con `Error acquiring the state lock`, o
@@ -216,7 +238,10 @@ investigas (`gh workflow disable deploy.yml -R <OWNER>/pve-platform-iac`, y lo m
 
 ### 3. Reponer
 
-Crea las credenciales nuevas como en [el inventario de secretos](seguridad.md#inventario-de-secretos), vuelve a activar los
+Crea las credenciales nuevas como en [el inventario de secretos](seguridad.md#inventario-de-secretos)
+y guárdalas con `scripts/secrets.sh set <env> <NOMBRE>` (pide el valor sin eco y valida el formato;
+`make secrets` dice qué falta). La clave de cifrado del plan se rota sola:
+`scripts/secrets.sh rotate-plan-key`. Vuelve a activar los
 workflows y lanza deploy y drift a mano. Apunta el incidente en el registro de break-glass.
 
 ## Nodo nuevo en el cluster

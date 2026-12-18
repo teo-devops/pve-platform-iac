@@ -7,7 +7,8 @@
 IAC := ./scripts/iac
 .DEFAULT_GOAL := help
 .PHONY: help init setup doctor flavors new-vm new-cluster check list remove plan apply configure \
-        ssh kubeconfig known-hosts fmt validate lint docs preflight proxmox-acl image-pin
+        ssh kubeconfig known-hosts fmt validate lint docs preflight proxmox-acl image-pin \
+        check-ansible secrets
 
 # Argumentos opcionales -> flags del CLI, solo si se han pasado.
 opt = $(if $($(1)),--$(2) "$($(1))")
@@ -39,6 +40,8 @@ help: ## Esta ayuda
 	@echo "  make image-pin [REL=x]     fija la imagen base a una release verificada por GPG"
 	@echo "  make plan / make apply     plan y apply en local (break-glass)"
 	@echo "  make configure [NAME=x]    Ansible en local (break-glass)"
+	@echo "  make check-ansible [NAME=x] Ansible --check --diff: que cambiaria, sin cambiar nada"
+	@echo "  make secrets               secretos de los environments (presentes / faltan)"
 	@echo "  make lint                  lo mismo que pr-validate: fmt, validate, check, docs"
 	@echo "  make docs                  regenera la tabla del catalogo de docs/peticiones.md"
 
@@ -112,6 +115,12 @@ init: ## Nueva instalacion desde la plantilla (OWNER=@usuario o @org/equipo)
 
 preflight:
 	@$(IAC) preflight
+
+check-ansible:
+	@$(IAC) configure $(call opt,NAME,name) $(call opt,KNOWN_HOSTS,known-hosts) --check --diff
+
+secrets:
+	@./scripts/secrets.sh list
 
 proxmox-acl:
 	@$(IAC) proxmox-acl
