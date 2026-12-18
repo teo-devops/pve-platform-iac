@@ -5,7 +5,7 @@
 # hashicorp/setup-terraform en la version fijada en el workflow.
 #
 # Construir en el host de runners:  docker build -t platform-runner:local runner/
-FROM ghcr.io/actions/actions-runner:2.338.2
+FROM ghcr.io/actions/actions-runner:2.339.1
 
 USER root
 # python3-yaml: scripts/iac · ansible: configure · gnupg: plan cifrado · jq, unzip:
