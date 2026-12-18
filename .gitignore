@@ -22,3 +22,11 @@ __pycache__/
 
 # IDE
 .idea/
+
+# Estado y variables de Terraform: el estado es remoto (HCP), pero un
+# `terraform init -backend=false` o un tfvars local no deben colarse nunca.
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.DS_Store
