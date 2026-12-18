@@ -219,7 +219,15 @@ jobs:
           { printf '%s' "$ANSIBLE_SSH_KEY"; echo; } | tr -d '\r' | ssh-add -
           terraform -chdir=terraform init -input=false -lockfile=readonly
           (cd ansible && ansible-galaxy collection install -r requirements.yml)
-          ./scripts/iac configure --known-hosts known_hosts
+          # Salida 3 = fallo PARCIAL (algunos hosts; el resto quedo configurado). Se
+          # marca como aviso en vez de tumbar el job: el detalle va al resumen.
+          rc=0; ./scripts/iac configure --known-hosts known_hosts || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::Configuracion parcial: algunos hosts fallaron (ver log). El resto quedo configurado."
+            echo "### ⚠ Configuracion parcial: hosts fallidos excluidos; relanzar con make configure NAME=..." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$rc"
       - name: Limpiar
         if: always()
         run: |

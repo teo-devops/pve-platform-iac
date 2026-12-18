@@ -21,6 +21,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -772,6 +773,10 @@ def summarize_plan(plan_file=None, markdown=False):
         if n_destroy:
             print(f"\n> [!WARNING]\n> El plan **destruye o recrea {n_destroy} recurso(s)**. Los discos se pierden. "
                   "Comprueba que es solo lo que se ha borrado o renombrado en `requests/`.")
+        touched = sorted({p for g in groups.values() for p in g["projects"]})
+        if len(touched) > 1:
+            print(f"\n> [!CAUTION]\n> El plan toca **{len(touched)} proyectos** ({', '.join(touched)}). "
+                  "Un PR normal solo cambia las peticiones de un proyecto: revisa que no se cuela nada ajeno.")
         return n_destroy
     if not groups:
         print(green("✓ Sin cambios: lo que hay en Proxmox ya coincide con requests/."))
@@ -883,14 +888,53 @@ def cmd_configure(args):
     # Verificacion estricta contra las claves publicadas, nunca ~/.ssh/known_hosts.
     env["ANSIBLE_HOST_KEY_CHECKING"] = "True"
     env["ANSIBLE_SSH_ARGS"] = (f"-o ControlMaster=auto -o ControlPersist=60s -o StrictHostKeyChecking=yes "
+                               f"-o ServerAliveInterval=15 -o ServerAliveCountMax=8 "
                                f"-o UserKnownHostsFile={kh}")
     env.setdefault("ANSIBLE_CONFIG", os.path.join(ANSIBLE_DIR, "ansible.cfg"))
-    for b in books:
-        cmd = ["ansible-playbook", f"playbooks/{b}.yml"] + (["--limit", limit] if limit else []) + args.extra
-        print(bold(f"\n▶ {' '.join(cmd)}"))
-        if subprocess.run(cmd, cwd=ANSIBLE_DIR, env=env).returncode != 0:
-            die(f"Ha fallado playbooks/{b}.yml (arriba el detalle). Se puede relanzar: los playbooks son idempotentes.")
+    failed = run_playbooks(books, limit, args.extra, env)
+    if failed:
+        warn_box([f"Configuracion PARCIAL: {len(failed)} host(s) fallaron y se excluyeron de los playbooks siguientes:",
+                  "  " + ", ".join(sorted(failed)),
+                  "El resto quedo configurado. Relanza `make configure NAME=<peticion>` cuando se arregle:",
+                  "los playbooks son idempotentes."])
+        sys.exit(EXIT_PARTIAL)
     print(green("\n✓ Configurado."))
+
+
+# Salida 3 = fallo parcial (algunos hosts). deploy.yml la trata como aviso, no como rojo.
+EXIT_PARTIAL = 3
+
+
+def run_playbooks(books, limit, extra, env):
+    """Ejecuta los playbooks en orden. Los hosts que fallan en uno (UNREACHABLE o FAILED)
+    se excluyen de los siguientes en vez de abortar todo el despliegue, para que una VM
+    rota no deje sin configurar al resto. Devuelve el conjunto de hosts fallidos.
+
+    Usa los .retry de Ansible (un host por linea) en un directorio temporal propio.
+    Si un playbook falla SIN dejar .retry (error de sintaxis, inventario...), es un fallo
+    total y se aborta como antes."""
+    failed = set()
+    with tempfile.TemporaryDirectory(prefix="iac-retry-") as retry_dir:
+        run_env = dict(env, ANSIBLE_RETRY_FILES_ENABLED="True", ANSIBLE_RETRY_FILES_SAVE_PATH=retry_dir)
+        for b in books:
+            lim = limit or "all"
+            if failed:
+                lim = lim + "".join(f":!{h}" for h in sorted(failed))
+            cmd = ["ansible-playbook", f"playbooks/{b}.yml", "--limit", lim] + extra
+            print(bold(f"\n▶ {' '.join(cmd)}"))
+            rc = subprocess.run(cmd, cwd=ANSIBLE_DIR, env=run_env).returncode
+            retry = os.path.join(retry_dir, f"{b}.retry")
+            if rc == 0:
+                continue
+            if not os.path.exists(retry):
+                die(f"Ha fallado playbooks/{b}.yml sin hosts identificables (arriba el detalle). "
+                    "Se puede relanzar: los playbooks son idempotentes.")
+            with open(retry) as f:
+                hosts = {h.strip() for h in f if h.strip()}
+            os.remove(retry)
+            print(yellow(f"  ⚠ {b}.yml fallo en: {', '.join(sorted(hosts))}; se excluyen de lo que queda."))
+            failed |= hosts
+    return failed
 
 
 def vm_ip(name):
@@ -1252,9 +1296,32 @@ def cmd_preflight(args):
             sec = {s["name"] for s in (gh(f"repos/{repo}/environments/plan/secrets") or {}).get("secrets", [])}
             for s in ("PM_PLAN_TOKEN", "TF_API_TOKEN"):
                 line(s in sec, f"secreto plan/{s}", "docs/seguridad.md#inventario-de-secretos")
-        repo_secrets = {s["name"] for s in (gh(f"repos/{repo}/actions/secrets") or {}).get("secrets", [])}
-        line(not repo_secrets, "ningun secreto a nivel de repo (todos en environments)",
+        # TERMS (lista privada del check de terminos de baseline.yml) no es una credencial:
+        # no da acceso a nada y la usa un job sin environment. Es el unico permitido.
+        repo_secrets = {s["name"] for s in (gh(f"repos/{repo}/actions/secrets") or {}).get("secrets", [])} - {"TERMS"}
+        line(not repo_secrets, "ningun secreto a nivel de repo (todos en environments; TERMS aparte)",
              f"muevelos a un environment: {', '.join(sorted(repo_secrets))}")
+        line("TERMS" in {s["name"] for s in (gh(f"repos/{repo}/actions/secrets") or {}).get("secrets", [])} or None,
+             "secreto TERMS para el check de terminos privados (baseline.yml)",
+             "gh secret set TERMS < ~/.config/teo-devops/employer-terms.txt")
+        # Repo publico: GitHub bloquea pull_request_target por defecto y pr-plan.yml no
+        # arranca (startup_failure) sin una politica que lo permita SOLO para ese workflow.
+        if info.get("private") is False:
+            # El listado no trae conditions ni rules: hay que pedir cada politica.
+            ids = [x["id"] for x in (gh(f"repos/{repo}/actions/policies") or {}).get("policies", [])]
+            pols = [gh(f"repos/{repo}/actions/policies/{i}") or {} for i in ids]
+            ok = any(p.get("enforcement") == "active"
+                     and ".github/workflows/pr-plan.yml" in ((p.get("conditions") or {}).get("workflow_path") or {}).get("include", [])
+                     and any("pull_request_target" in ((r.get("parameters") or {}).get("allowed_events") or []) for r in p.get("rules") or [])
+                     for p in pols)
+            line(ok, "politica de Actions: pull_request_target permitido solo para pr-plan.yml",
+                 "docs/bootstrap.md §4 (gh api -X POST repos/<repo>/actions/policies)")
+            appr = (gh(f"repos/{repo}/actions/permissions/fork-pr-contributor-approval") or {}).get("approval_policy")
+            line(appr == "all_external_contributors" or None,
+                 f"aprobacion manual de workflows de forks: {appr or 'desconocida'}",
+                 "Settings -> Actions -> Require approval for all external contributors")
+        line(info.get("delete_branch_on_merge") or None, "borrar la rama al mergear (delete_branch_on_merge)",
+             "gh api -X PATCH repos/<repo> -F delete_branch_on_merge=true")
     print()
     if fails:
         die(f"{len(fails)} comprobacion(es) fallidas.")

@@ -1,11 +1,13 @@
 ---
 - name: Actualizar cache de apt
   ansible.builtin.apt:
+    lock_timeout: 600  # unattended-upgrades puede tener el lock en una VM recien creada
     update_cache: true
     cache_valid_time: 3600
 
 - name: Instalar paquetes base
   ansible.builtin.apt:
+    lock_timeout: 600  # unattended-upgrades puede tener el lock en una VM recien creada
     name: "{{ base_packages }}"
     state: present
 

@@ -3,15 +3,18 @@
 # (van a ~/.ansible/collections, el path por defecto):
 #
 #   cd ansible && ansible-galaxy collection install -r requirements.yml
+#
+# Versiones EXACTAS: un minor nuevo de una coleccion no entra sin PR (Dependabot no
+# cubre Galaxy; se suben a mano tras `make lint`).
 collections:
   # roles/base -> community.general.timezone
   - name: community.general
-    version: ">=8.0.0"
+    version: "14.1.0"
 
   # roles/monitoring -> community.docker.docker_compose_v2
   - name: community.docker
-    version: ">=3.10.0"
+    version: "5.4.2"
 
   # roles/base -> ansible.posix.authorized_key
   - name: ansible.posix
-    version: ">=1.5.0"
+    version: "2.2.2"

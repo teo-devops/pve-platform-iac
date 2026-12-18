@@ -72,6 +72,13 @@ jobs:
           terraform -chdir=terraform validate
       - name: tflint
         run: docker run --rm -v "$PWD:/data" -w /data/terraform ghcr.io/terraform-linters/tflint:v0.64.0 --recursive --config /data/terraform/.tflint.hcl
+      # Configuracion insegura en Terraform y en el Dockerfile del runner (HIGH/CRITICAL
+      # bloquean). Imagen fijada por digest.
+      - name: trivy config
+        run: >-
+          docker run --rm -v "$PWD:/src:ro"
+          aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+          config --quiet --severity HIGH,CRITICAL --exit-code 1 /src
 
   ansible:
     runs-on: ubuntu-latest

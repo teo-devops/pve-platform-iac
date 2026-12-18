@@ -4,6 +4,7 @@
 # maneja.
 - name: Instalar prerrequisitos de apt
   ansible.builtin.apt:
+    lock_timeout: 600  # unattended-upgrades puede tener el lock en una VM recien creada
     name:
       - apt-transport-https
       - ca-certificates
@@ -41,6 +42,7 @@
 
 - name: Instalar Docker y el plugin compose v2
   ansible.builtin.apt:
+    lock_timeout: 600  # unattended-upgrades puede tener el lock en una VM recien creada
     name:
       - docker-ce
       - docker-ce-cli

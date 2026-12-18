@@ -189,11 +189,40 @@ gh api -X POST repos/<ORG>/pve-platform-iac/rulesets --input - <<'JSON'
         {"context": "peticiones y catalogo"},
         {"context": "terraform"},
         {"context": "ansible"},
-        {"context": "workflows (actionlint)"}]}}
+        {"context": "workflows (actionlint)"},
+        {"context": "baseline / gitleaks"},
+        {"context": "baseline / terms"},
+        {"context": "baseline / actionlint"},
+        {"context": "baseline / shellcheck"},
+        {"context": "baseline / yamllint"}]}}
   ]
 }
 JSON
 ```
+
+Los checks `baseline / *` vienen de `.github/workflows/baseline.yml` (controles comunes:
+gitleaks, términos privados, actionlint, shellcheck, yamllint). El de términos necesita el secreto
+de repo `TERMS`, una regex por línea, que **no** se versiona:
+`gh secret set TERMS -R <ORG>/pve-platform-iac < lista.txt`. Si no se define, el check avisa y pasa.
+
+### Repo público: permitir `pull_request_target` solo a pr-plan
+
+GitHub bloquea `pull_request_target` en los repos públicos por defecto, y `pr-plan.yml` termina en
+`startup_failure` sin llegar a ejecutar nada. Se permite **solo para ese workflow** con una política
+de Actions (el resto de workflows sigue sin poder usar el evento):
+
+```sh
+gh api -X POST repos/<ORG>/pve-platform-iac/actions/policies --input - <<'JSON'
+{"name": "pr-plan puede usar pull_request_target", "enforcement": "active",
+ "conditions": {"workflow_path": {"include": [".github/workflows/pr-plan.yml"], "exclude": []}},
+ "rules": [{"type": "restrict_action_events",
+            "parameters": {"allowed_events": ["pull_request_target"]}}]}
+JSON
+```
+
+Es seguro porque `pr-plan.yml` nunca ejecuta código del PR: hace checkout de main y del PR solo
+copia ficheros de `requests/` como datos ([D-05](diseno.md#decisiones), R-02). `make preflight`
+comprueba que la política existe.
 
 **Con un solo admin**, GitHub no deja aprobar el PR propio: el ruleset de arriba bloquearía todos sus
 PR. Mientras sea así, usa `"required_approving_review_count": 0`, `"require_code_owner_review":

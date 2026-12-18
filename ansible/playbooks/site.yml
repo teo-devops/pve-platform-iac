@@ -2,5 +2,13 @@
 - name: Configuracion base de VMs recien provisionadas
   hosts: proxmox_vms
   become: true
+  # Una VM recien creada puede seguir en cloud-init (apt, usuarios, claves): si se
+  # configura en paralelo, apt choca con su lock y las cuentas se pisan.
+  pre_tasks:
+    - name: Esperar a que termine cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]  # 2 = terminado con avisos recuperables
   roles:
     - base
